@@ -27,6 +27,7 @@ import org.springframework.http.MediaType;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 import static org.springframework.web.servlet.mvc.method.annotation.SseEmitter.event;
 
 
@@ -94,6 +95,42 @@ public class SseEmitterTests {
 	}
 
 	@Test
+	public void sendEventWithMultiline() throws Exception {
+		for (String newLineChars : NEW_LINE_CHARACTERS) {
+			setup();
+			this.emitter.send(event().data("foo" + newLineChars + "bar" + newLineChars + "baz"));
+			this.handler.assertSentObjectCount(3);
+			this.handler.assertObject(0, "data:", SseEmitter.TEXT_PLAIN);
+			this.handler.assertObject(1, "foo\ndata:bar\ndata:baz");
+			this.handler.assertObject(2, "\n\n", SseEmitter.TEXT_PLAIN);
+		}
+	}
+
+	@Test
+	public void sendEventWithMultilineWithMediaType() throws Exception {
+		for (String newLineChars : NEW_LINE_CHARACTERS) {
+			setup();
+			this.emitter.send(event().data("foo" + newLineChars + "bar" + newLineChars + "baz", MediaType.TEXT_PLAIN));
+			this.handler.assertSentObjectCount(3);
+			this.handler.assertObject(0, "data:", SseEmitter.TEXT_PLAIN);
+			this.handler.assertObject(1, "foo\ndata:bar\ndata:baz", MediaType.TEXT_PLAIN);
+			this.handler.assertObject(2, "\n\n", SseEmitter.TEXT_PLAIN);
+		}
+	}
+
+	@Test
+	public void sendEventWithDataFieldInjectionAttempt() throws Exception {
+		for (String newLineChars : NEW_LINE_CHARACTERS) {
+			setup();
+			this.emitter.send(event().data("foo" + newLineChars + "event:injected" + newLineChars + newLineChars + "data:evil"));
+			this.handler.assertSentObjectCount(3);
+			this.handler.assertObject(0, "data:", SseEmitter.TEXT_PLAIN);
+			this.handler.assertObject(1, "foo\ndata:event:injected\ndata:\ndata:data:evil");
+			this.handler.assertObject(2, "\n\n", SseEmitter.TEXT_PLAIN);
+		}
+	}
+
+	@Test
 	public void sendEventFull() throws Exception {
 		this.emitter.send(event().comment("blah").name("test").reconnectTime(5000L).id("1").data("foo"));
 		this.handler.assertSentObjectCount(3);
@@ -112,6 +149,59 @@ public class SseEmitterTests {
 		this.handler.assertObject(3, "bar");
 		this.handler.assertObject(4, "\nevent:test\nretry:5000\nid:1\n\n", SseEmitter.TEXT_PLAIN);
 	}
+
+	@Test
+	public void rejectInvalidId() throws Exception {
+		for (String newLineChars : NEW_LINE_CHARACTERS) {
+			setup();
+			try {
+				this.emitter.send(event().id("first" + newLineChars + "second"));
+				fail("Expected IllegalArgumentException");
+			}
+			catch (IllegalArgumentException ex) {
+				// expected
+			}
+			this.handler.assertSentObjectCount(0);
+		}
+	}
+
+	@Test
+	public void rejectInvalidName() throws Exception {
+		for (String newLineChars : NEW_LINE_CHARACTERS) {
+			setup();
+			try {
+				this.emitter.send(event().name("first" + newLineChars + "second"));
+				fail("Expected IllegalArgumentException");
+			}
+			catch (IllegalArgumentException ex) {
+				// expected
+			}
+			this.handler.assertSentObjectCount(0);
+		}
+	}
+
+	@Test  // gh-36634: the newline guard must stay null-tolerant
+	public void sendEventWithNullIdAndName() throws Exception {
+		this.emitter.send(event().id(null).name(null).data("foo"));
+		this.handler.assertSentObjectCount(3);
+		this.handler.assertObject(0, "id:null\nevent:null\ndata:", SseEmitter.TEXT_PLAIN);
+		this.handler.assertObject(1, "foo");
+		this.handler.assertObject(2, "\n\n", SseEmitter.TEXT_PLAIN);
+	}
+
+	@Test
+	public void supportMultiLineComments() throws Exception {
+		for (String newLineChars : NEW_LINE_CHARACTERS) {
+			setup();
+			this.emitter.send(event().comment("foo" + newLineChars + "bar" + newLineChars + "baz").data("payload"));
+			this.handler.assertSentObjectCount(3);
+			this.handler.assertObject(0, ":foo\n:bar\n:baz\ndata:", SseEmitter.TEXT_PLAIN);
+			this.handler.assertObject(1, "payload");
+			this.handler.assertObject(2, "\n\n", SseEmitter.TEXT_PLAIN);
+		}
+	}
+
+	private static final String[] NEW_LINE_CHARACTERS = {"\n", "\r", "\r\n"};
 
 
 	private static class TestHandler implements ResponseBodyEmitter.Handler {
