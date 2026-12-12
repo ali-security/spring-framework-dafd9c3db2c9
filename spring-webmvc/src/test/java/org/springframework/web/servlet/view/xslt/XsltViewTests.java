@@ -34,6 +34,7 @@ import org.dom4j.io.SAXReader;
 
 import org.junit.Test;
 
+import org.springframework.context.ApplicationContextException;
 import org.springframework.context.support.StaticApplicationContext;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.io.Resource;
@@ -150,6 +151,19 @@ public class XsltViewTests {
 		assertHtmlOutput(this.response.getContentAsString());
 		assertTrue(this.response.getContentAsString().indexOf("Product List") > -1);
 
+	}
+
+	@Test
+	public void invalidStylesheetLocation() {
+		for (String location : new String[] {"file:products.xsl", "/file:products.xsl"}) {
+			try {
+				getXsltView(location);
+				fail("Expected ApplicationContextException for '" + location + "'");
+			}
+			catch (ApplicationContextException ex) {
+				assertTrue(ex.getMessage().startsWith("Invalid XSLT stylesheet location"));
+			}
+		}
 	}
 
 	private org.w3c.dom.Document getDomDocument() throws ParserConfigurationException, SAXException, IOException {
