@@ -41,6 +41,8 @@ public class CachingResourceResolverTests {
 
 	private Cache cache;
 
+	private CachingResourceResolver cachingResolver;
+
 	private ResourceResolverChain chain;
 
 	private List<Resource> locations;
@@ -50,9 +52,10 @@ public class CachingResourceResolverTests {
 	public void setup() {
 
 		this.cache = new ConcurrentMapCache("resourceCache");
+		this.cachingResolver = new CachingResourceResolver(this.cache);
 
 		List<ResourceResolver> resolvers = new ArrayList<>();
-		resolvers.add(new CachingResourceResolver(this.cache));
+		resolvers.add(this.cachingResolver);
 		resolvers.add(new PathResourceResolver());
 		this.chain = new DefaultResourceResolverChain(resolvers);
 
@@ -130,6 +133,47 @@ public class CachingResourceResolverTests {
 		String cacheKey = CachingResourceResolver.RESOLVED_RESOURCE_CACHE_KEY_PREFIX + file;
 
 		assertEquals(expected, this.cache.get(cacheKey).get());
+	}
+
+	@Test
+	public void resolveResourceAcceptEncodingInCacheKeyIsParsed() {
+		String file = "bar.css";
+
+		for (String acceptEncoding : new String[] {"GZIP", "Gzip", "deflate, gzip;q=1.0", " br , gzip "}) {
+			MockHttpServletRequest request = new MockHttpServletRequest("GET", file);
+			request.addHeader("Accept-Encoding", acceptEncoding);
+			String cacheKey = this.cachingResolver.computeKey(request, file);
+
+			assertTrue("Expected gzip in cache key for Accept-Encoding [" + acceptEncoding + "]: " + cacheKey,
+					cacheKey.endsWith("+encoding=gzip"));
+		}
+	}
+
+	@Test
+	public void resolveResourceGzipSubstringNotInCacheKey() {
+		String file = "bar.css";
+
+		for (String acceptEncoding : new String[] {"xgzip", "gzipx", "x-gzip-compat", "deflate, notgzip;q=1.0"}) {
+			MockHttpServletRequest request = new MockHttpServletRequest("GET", file);
+			request.addHeader("Accept-Encoding", acceptEncoding);
+			String cacheKey = this.cachingResolver.computeKey(request, file);
+
+			assertFalse("Expected no gzip in cache key for Accept-Encoding [" + acceptEncoding + "]: " + cacheKey,
+					cacheKey.endsWith("+encoding=gzip"));
+		}
+	}
+
+	@Test
+	public void resolveResourceCacheKeyMatchesGzipResolution() {
+		for (String acceptEncoding : new String[] {"gzip", "GZIP", "deflate, gzip;q=1.0", "xgzip", "gzipx", ""}) {
+			MockHttpServletRequest request = new MockHttpServletRequest("GET", "bar.css");
+			request.addHeader("Accept-Encoding", acceptEncoding);
+			boolean gzipAccepted = GzipResourceResolver.parseAcceptEncoding(request).contains("gzip");
+			String cacheKey = this.cachingResolver.computeKey(request, "bar.css");
+
+			assertEquals("Cache key [" + cacheKey + "] disagrees with gzip resolution for Accept-Encoding [" +
+					acceptEncoding + "]", gzipAccepted, cacheKey.endsWith("+encoding=gzip"));
+		}
 	}
 
 	@Test

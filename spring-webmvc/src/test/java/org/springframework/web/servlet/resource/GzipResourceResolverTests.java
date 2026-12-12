@@ -23,6 +23,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -167,6 +168,120 @@ public class GzipResourceResolverTests {
 		assertEquals(new ClassPathResource("test/" + file).getFilename(), resolved.getFilename());
 		assertTrue("Expected " + resolved + " to be of type " + HttpResource.class,
 				resolved instanceof HttpResource);
+	}
+
+	@Test
+	public void resolveGzippedFileWithCaseInsensitiveAcceptEncoding() throws IOException {
+		String file = "js/foo.js";
+		Resource gzResource = new ClassPathResource("test/" + file + ".gz", getClass());
+
+		MockHttpServletRequest request = new MockHttpServletRequest("GET", "/js/foo.js");
+		request.addHeader("Accept-Encoding", "GZIP");
+		Resource resolved = this.resolver.resolveResource(request, file, this.locations);
+
+		assertEquals(gzResource.getDescription(), resolved.getDescription());
+		assertTrue("Expected " + resolved + " to be of type " + HttpResource.class,
+				resolved instanceof HttpResource);
+	}
+
+	@Test
+	public void resolveGzippedFileWithMultipleAcceptedEncodings() throws IOException {
+		String file = "js/foo.js";
+		Resource gzResource = new ClassPathResource("test/" + file + ".gz", getClass());
+
+		MockHttpServletRequest request = new MockHttpServletRequest("GET", "/js/foo.js");
+		request.addHeader("Accept-Encoding", "deflate, gzip;q=1.0");
+		Resource resolved = this.resolver.resolveResource(request, file, this.locations);
+
+		assertEquals(gzResource.getDescription(), resolved.getDescription());
+		assertTrue("Expected " + resolved + " to be of type " + HttpResource.class,
+				resolved instanceof HttpResource);
+	}
+
+	@Test
+	public void doNotResolveGzippedFileWhenAcceptEncodingOnlyContainsGzipSubstring() throws IOException {
+		String file = "js/foo.js";
+		Resource resource = new ClassPathResource("test/" + file, getClass());
+
+		for (String acceptEncoding : new String[] {"xgzip", "gzipx", "x-gzip-compat", "deflate, notgzip;q=1.0"}) {
+			MockHttpServletRequest request = new MockHttpServletRequest("GET", "/js/foo.js");
+			request.addHeader("Accept-Encoding", acceptEncoding);
+			Resource resolved = this.resolver.resolveResource(request, file, this.locations);
+
+			assertEquals(acceptEncoding, resource.getDescription(), resolved.getDescription());
+			assertFalse("Expected " + resolved + " to *not* be of type " + HttpResource.class +
+					" for Accept-Encoding [" + acceptEncoding + "]", resolved instanceof HttpResource);
+		}
+	}
+
+	@Test
+	public void cacheNotPoisonedByUppercaseAcceptEncoding() throws IOException {
+		String file = "js/foo.js";
+		Resource resource = new ClassPathResource("test/" + file, getClass());
+		Resource gzResource = new ClassPathResource("test/" + file + ".gz", getClass());
+
+		// first request with an upper case coding resolves (and caches) the gzipped variant
+		MockHttpServletRequest request = new MockHttpServletRequest("GET", "/js/foo.js");
+		request.addHeader("Accept-Encoding", "GZIP");
+		Resource resolved = this.resolver.resolveResource(request, file, this.locations);
+		assertEquals(gzResource.getDescription(), resolved.getDescription());
+		assertTrue(resolved instanceof HttpResource);
+
+		// a client that does not accept gzip must not be served the cached gzipped variant
+		request = new MockHttpServletRequest("GET", "/js/foo.js");
+		resolved = this.resolver.resolveResource(request, file, this.locations);
+		assertEquals(resource.getDescription(), resolved.getDescription());
+		assertFalse("Expected " + resolved + " to *not* be of type " + HttpResource.class,
+				resolved instanceof HttpResource);
+
+		// a client that accepts gzip gets the gzipped variant from the cache
+		request = new MockHttpServletRequest("GET", "/js/foo.js");
+		request.addHeader("Accept-Encoding", "gzip");
+		resolved = this.resolver.resolveResource(request, file, this.locations);
+		assertEquals(gzResource.getDescription(), resolved.getDescription());
+		assertTrue(resolved instanceof HttpResource);
+	}
+
+	@Test
+	public void cacheNotPoisonedByGzipSubstringAcceptEncoding() throws IOException {
+		String file = "js/foo.js";
+		Resource resource = new ClassPathResource("test/" + file, getClass());
+		Resource gzResource = new ClassPathResource("test/" + file + ".gz", getClass());
+
+		// first request with a coding merely containing "gzip" resolves (and caches) the plain variant
+		MockHttpServletRequest request = new MockHttpServletRequest("GET", "/js/foo.js");
+		request.addHeader("Accept-Encoding", "xgzip");
+		Resource resolved = this.resolver.resolveResource(request, file, this.locations);
+		assertEquals(resource.getDescription(), resolved.getDescription());
+		assertFalse(resolved instanceof HttpResource);
+
+		// a client that accepts gzip still gets the gzipped variant
+		request = new MockHttpServletRequest("GET", "/js/foo.js");
+		request.addHeader("Accept-Encoding", "gzip, deflate");
+		resolved = this.resolver.resolveResource(request, file, this.locations);
+		assertEquals(gzResource.getDescription(), resolved.getDescription());
+		assertTrue(resolved instanceof HttpResource);
+
+		// a client that does not accept gzip gets the plain variant
+		request = new MockHttpServletRequest("GET", "/js/foo.js");
+		resolved = this.resolver.resolveResource(request, file, this.locations);
+		assertEquals(resource.getDescription(), resolved.getDescription());
+		assertFalse(resolved instanceof HttpResource);
+	}
+
+	@Test
+	public void parseAcceptEncoding() {
+		MockHttpServletRequest request = new MockHttpServletRequest("GET", "/js/foo.js");
+		assertTrue(GzipResourceResolver.parseAcceptEncoding(request).isEmpty());
+
+		request = new MockHttpServletRequest("GET", "/js/foo.js");
+		request.addHeader("Accept-Encoding", "  ");
+		assertTrue(GzipResourceResolver.parseAcceptEncoding(request).isEmpty());
+
+		request = new MockHttpServletRequest("GET", "/js/foo.js");
+		request.addHeader("Accept-Encoding", "GZip;q=0.8, Deflate , br;q=1.0,xgzip");
+		assertEquals(Arrays.asList("gzip", "deflate", "br", "xgzip"),
+				GzipResourceResolver.parseAcceptEncoding(request));
 	}
 
 }

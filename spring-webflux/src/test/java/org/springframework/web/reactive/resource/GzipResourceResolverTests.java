@@ -24,6 +24,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -150,6 +151,95 @@ public class GzipResourceResolverTests {
 		assertEquals(getResource("js/foo.js.gz").getDescription(), resolved.getDescription());
 		assertEquals(getResource("js/foo.js").getFilename(), resolved.getFilename());
 		assertTrue(resolved instanceof HttpResource);
+	}
+
+	@Test
+	public void resolveGzippedFileWithCaseInsensitiveAcceptEncoding() {
+		MockServerWebExchange exchange = MockServerWebExchange.from(get("").header("Accept-Encoding", "GZIP"));
+		Resource resolved = this.resolver.resolveResource(exchange, "js/foo.js", this.locations).block(TIMEOUT);
+
+		assertEquals(getResource("js/foo.js.gz").getDescription(), resolved.getDescription());
+		assertTrue(resolved instanceof HttpResource);
+	}
+
+	@Test
+	public void resolveGzippedFileWithMultipleAcceptedEncodings() {
+		MockServerWebExchange exchange = MockServerWebExchange.from(
+				get("").header("Accept-Encoding", "deflate, gzip;q=1.0"));
+		Resource resolved = this.resolver.resolveResource(exchange, "js/foo.js", this.locations).block(TIMEOUT);
+
+		assertEquals(getResource("js/foo.js.gz").getDescription(), resolved.getDescription());
+		assertTrue(resolved instanceof HttpResource);
+	}
+
+	@Test
+	public void doNotResolveGzippedFileWhenAcceptEncodingOnlyContainsGzipSubstring() {
+		for (String acceptEncoding : new String[] {"xgzip", "gzipx", "x-gzip-compat", "deflate, notgzip;q=1.0"}) {
+			MockServerWebExchange exchange = MockServerWebExchange.from(
+					get("").header("Accept-Encoding", acceptEncoding));
+			Resource resolved = this.resolver.resolveResource(exchange, "js/foo.js", this.locations).block(TIMEOUT);
+
+			assertEquals(acceptEncoding, getResource("js/foo.js").getDescription(), resolved.getDescription());
+			assertFalse("Expected " + resolved + " to *not* be of type " + HttpResource.class +
+					" for Accept-Encoding [" + acceptEncoding + "]", resolved instanceof HttpResource);
+		}
+	}
+
+	@Test
+	public void cacheNotPoisonedByUppercaseAcceptEncoding() {
+
+		// first request with an upper case coding resolves (and caches) the gzipped variant
+		MockServerWebExchange exchange = MockServerWebExchange.from(get("").header("Accept-Encoding", "GZIP"));
+		Resource resolved = this.resolver.resolveResource(exchange, "js/foo.js", this.locations).block(TIMEOUT);
+		assertEquals(getResource("js/foo.js.gz").getDescription(), resolved.getDescription());
+		assertTrue(resolved instanceof HttpResource);
+
+		// a client that does not accept gzip must not be served the cached gzipped variant
+		exchange = MockServerWebExchange.from(get("/js/foo.js"));
+		resolved = this.resolver.resolveResource(exchange, "js/foo.js", this.locations).block(TIMEOUT);
+		assertEquals(getResource("js/foo.js").getDescription(), resolved.getDescription());
+		assertFalse(resolved instanceof HttpResource);
+
+		// a client that accepts gzip gets the gzipped variant from the cache
+		exchange = MockServerWebExchange.from(get("").header("Accept-Encoding", "gzip"));
+		resolved = this.resolver.resolveResource(exchange, "js/foo.js", this.locations).block(TIMEOUT);
+		assertEquals(getResource("js/foo.js.gz").getDescription(), resolved.getDescription());
+		assertTrue(resolved instanceof HttpResource);
+	}
+
+	@Test
+	public void cacheNotPoisonedByGzipSubstringAcceptEncoding() {
+
+		// first request with a coding merely containing "gzip" resolves (and caches) the plain variant
+		MockServerWebExchange exchange = MockServerWebExchange.from(get("").header("Accept-Encoding", "xgzip"));
+		Resource resolved = this.resolver.resolveResource(exchange, "js/foo.js", this.locations).block(TIMEOUT);
+		assertEquals(getResource("js/foo.js").getDescription(), resolved.getDescription());
+		assertFalse(resolved instanceof HttpResource);
+
+		// a client that accepts gzip still gets the gzipped variant
+		exchange = MockServerWebExchange.from(get("").header("Accept-Encoding", "gzip, deflate"));
+		resolved = this.resolver.resolveResource(exchange, "js/foo.js", this.locations).block(TIMEOUT);
+		assertEquals(getResource("js/foo.js.gz").getDescription(), resolved.getDescription());
+		assertTrue(resolved instanceof HttpResource);
+
+		// a client that does not accept gzip gets the plain variant
+		exchange = MockServerWebExchange.from(get("/js/foo.js"));
+		resolved = this.resolver.resolveResource(exchange, "js/foo.js", this.locations).block(TIMEOUT);
+		assertEquals(getResource("js/foo.js").getDescription(), resolved.getDescription());
+		assertFalse(resolved instanceof HttpResource);
+	}
+
+	@Test
+	public void parseAcceptEncoding() {
+		MockServerWebExchange exchange = MockServerWebExchange.from(get(""));
+		assertTrue(GzipResourceResolver.parseAcceptEncoding(exchange).isEmpty());
+
+		exchange = MockServerWebExchange.from(get("").header("Accept-Encoding", "  "));
+		assertTrue(GzipResourceResolver.parseAcceptEncoding(exchange).isEmpty());
+
+		exchange = MockServerWebExchange.from(get("").header("Accept-Encoding", "GZip;q=0.8, Deflate , br;q=1.0,xgzip"));
+		assertEquals(Arrays.asList("gzip", "deflate", "br", "xgzip"),
+				GzipResourceResolver.parseAcceptEncoding(exchange));
 	}
 
 	private Resource getResource(String filePath) {
